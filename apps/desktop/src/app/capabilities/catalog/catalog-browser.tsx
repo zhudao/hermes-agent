@@ -81,6 +81,8 @@ interface CatalogBrowserProps {
   actions?: ReactNode
   headerActions?: ReactNode
   installedPending?: boolean
+  /** True when the installed list itself failed to load (distinct from an informational `notice`). */
+  installedFailed?: boolean
   notice?: ReactNode
   renderInstalledDetail?: (entry: CatalogEntry) => ReactNode
   renderInstalledAction?: (entry: CatalogEntry) => ReactNode
@@ -324,7 +326,7 @@ function CatalogSortMenu({
   )
 }
 
-/** The card/list view toggle: the tab row's end slot on the redesigned page (HADESK-336). */
+/** Classic's card/list switch. The redesigned catalog is cards-only, so it never renders there. */
 function CatalogViewToggle({ cardView, onToggleView }: { cardView: boolean; onToggleView: () => void }) {
   const { t } = useI18n()
   const label = cardView ? t.catalog.listView : t.catalog.cardView
@@ -410,11 +412,12 @@ interface CatalogControlRowsProps {
   tags: React.ComponentProps<typeof CatalogFilterBar>['tags']
   twoRow: boolean
   updateCount: number
-  viewToggle: ReactNode
+  cardView: boolean
+  onToggleView: () => void
 }
 
 /** The catalog's controls in the page header: one inline row in classic, and on the redesigned page
- *  the tab row's view toggle plus this tab's own tools row (HADESK-336). */
+ *  this tab's own tools row under the tab row (HADESK-336). */
 function CatalogControlRows({
   actions,
   categories,
@@ -432,7 +435,8 @@ function CatalogControlRows({
   tags,
   twoRow,
   updateCount,
-  viewToggle
+  cardView,
+  onToggleView
 }: CatalogControlRowsProps) {
   const filterBar = (
     <CatalogFilterBar
@@ -464,7 +468,7 @@ function CatalogControlRows({
           kind={kind}
           onQueryChange={onQueryChange}
           query={query}
-          viewToggle={viewToggle}
+          viewToggle={<CatalogViewToggle cardView={cardView} onToggleView={onToggleView} />}
         />
         {filterBar}
       </PageStickyControls>
@@ -472,14 +476,11 @@ function CatalogControlRows({
   }
 
   return (
-    <>
-      <PageStickyControls>{viewToggle}</PageStickyControls>
-      <PageStickySecondaryControls>
-        <CatalogSearchHeader hints={searchHints} kind={kind} onQueryChange={onQueryChange} query={query} />
-        {filterBar}
-        {headerActions ? <div className="catalog-row-actions">{headerActions}</div> : null}
-      </PageStickySecondaryControls>
-    </>
+    <PageStickySecondaryControls>
+      <CatalogSearchHeader hints={searchHints} kind={kind} onQueryChange={onQueryChange} query={query} />
+      {filterBar}
+      {headerActions ? <div className="catalog-row-actions">{headerActions}</div> : null}
+    </PageStickySecondaryControls>
   )
 }
 
@@ -634,6 +635,7 @@ interface AgentCatalogProps extends Pick<
   | 'isInstalled'
   | 'actions'
   | 'headerActions'
+  | 'installedFailed'
   | 'notice'
   | 'installedOnly'
 > {
@@ -729,6 +731,7 @@ function AgentCatalog({
   isInstalled,
   actions,
   headerActions,
+  installedFailed,
   notice,
   installedOnly,
   entries,
@@ -858,7 +861,7 @@ function AgentCatalog({
       })}
       {entries.length === 0 && !pending && !error && (
         <AgentCatalogEmpty
-          failed={Boolean(notice)}
+          failed={installedFailed ?? Boolean(notice)}
           installedOnly={Boolean(installedOnly)}
           onClear={onClear}
           pending={installedPending}
@@ -881,6 +884,13 @@ function AgentCatalog({
   )
 }
 
+/** The redesigned catalog is cards-only; classic keeps the list/card choice it persisted. */
+function useCatalogCardView(twoRow: boolean) {
+  const saved = useStore($catalogCardView)
+
+  return { cardView: twoRow || saved, savedCardView: saved }
+}
+
 // Props take no destructuring defaults: React Compiler 1.0 skips components that have them.
 export const CatalogBrowser = memo(function CatalogBrowser({
   kind,
@@ -893,6 +903,7 @@ export const CatalogBrowser = memo(function CatalogBrowser({
   matchInstalled,
   actions,
   headerActions,
+  installedFailed,
   installedPending,
   notice,
   renderInstalledDetail,
@@ -905,10 +916,13 @@ export const CatalogBrowser = memo(function CatalogBrowser({
 }: CatalogBrowserProps) {
   const { t } = useI18n()
   const c = t.catalog
-  const cardView = useStore($catalogCardView)
+  const redesign = usePortalShell()
   // The redesigned page gives this tab its own tools row under the tab row (HADESK-336); classic,
   // embedded and headerless surfaces keep the one-row header they have always had.
   const twoRow = usePageStickySecondary()
+  // The redesigned catalog is cards/discovery only, even if classic saved a list preference;
+  // classic keeps that stored choice for itself.
+  const { cardView, savedCardView } = useCatalogCardView(twoRow)
 
   const { data, fetched, installed, isPending, error, refetch } = useDeferredCatalog(
     kind,
@@ -952,7 +966,10 @@ export const CatalogBrowser = memo(function CatalogBrowser({
   }, [selectedEntryId])
 
   const root = useRef<HTMLDivElement>(null)
-  useEffect(() => (CATALOG_POINTER_ENABLED && root.current ? trackCatalogPointer(root.current) : undefined), [])
+  useEffect(
+    () => (CATALOG_POINTER_ENABLED && !redesign && root.current ? trackCatalogPointer(root.current) : undefined),
+    [redesign]
+  )
 
   const { entries, visible, updateCount } = catalogRows(data ?? NO_ROWS, installed, matchInstalled, isSuperseded)
 
@@ -1052,9 +1069,8 @@ export const CatalogBrowser = memo(function CatalogBrowser({
 
   const toggleView = () => {
     setDetailOpen(false)
-    $catalogCardView.set(!cardView)
+    $catalogCardView.set(!savedCardView)
   }
-  const viewToggle = <CatalogViewToggle cardView={cardView} onToggleView={toggleView} />
   // Row 2's Sort is standalone (after Filters) and skills-only; classic keeps its popover select.
   const sortControl = catalogSortControl(twoRow, kind, visible, sort, filters.setSort)
 
@@ -1070,6 +1086,7 @@ export const CatalogBrowser = memo(function CatalogBrowser({
         error={error}
         facets={facets}
         headerActions={headerActions}
+        installedFailed={installedFailed}
         installedOnly={installedOnly}
         installedPending={Boolean(installedPending)}
         isInstalled={isInstalled}
@@ -1096,10 +1113,12 @@ export const CatalogBrowser = memo(function CatalogBrowser({
     <div className="@container/catalog flex h-full min-h-0 min-w-0" data-catalog={kind} ref={root}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-catalog-results>
-          {/* HADESK-336: the tab row carries only the view toggle; this tab's search, filters,
-              Sort and setup actions own the tools row beneath it. Classic keeps one inline row. */}
+          {/* HADESK-336: the tab row is tabs only; this tab's search, filters, Sort and setup
+              actions own the tools row beneath it. Classic keeps one inline row with its view
+              toggle. */}
           <CatalogControlRows
             actions={actions}
+            cardView={cardView}
             categories={categories}
             facets={facets}
             filters={filters}
@@ -1107,6 +1126,7 @@ export const CatalogBrowser = memo(function CatalogBrowser({
             kind={kind}
             onClear={clearFilters}
             onQueryChange={onQueryChange}
+            onToggleView={toggleView}
             query={query}
             resultCount={filtered.length}
             searchHints={searchHints}
@@ -1115,7 +1135,6 @@ export const CatalogBrowser = memo(function CatalogBrowser({
             tags={tags}
             twoRow={twoRow}
             updateCount={updateCount}
-            viewToggle={viewToggle}
           />
           {notice}
           {error && entries.length > 0 && (
