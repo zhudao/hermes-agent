@@ -645,8 +645,20 @@ the agent's steps since the last skill review (default 10); `0` turns the review
 | Short chat (up to 80 messages) | after that turn | after half the interval once you have replied to its work, otherwise after the interval |
 | Long chat | once per interval | after four intervals |
 
+In a short chat, your reply may also be no more than thanks or a question.
+When that is the only reason to look, Hermes first shows the review's model just your own messages and asks
+whether they hold anything worth keeping. If the answer is no, the review is skipped and counts as done. If the question
+fails, the review runs. It also runs without the question when your messages alone would not show everything you said (you
+answered a question from Hermes, sent an image or a very long message, or the chat was compacted), and when you set
+provider routing or request overrides, which the question would not follow.
+
 The review changes a skill only when the chat gives a reason: a correction from you, something it had to find
 out, or a skill that turned out wrong. Changing nothing is a normal outcome.
+
+In a short chat the same review also looks at [memory](./memory.md). A plain fact you mention, such as a new price or who
+handles what, goes there; how a kind of task is done goes in a skill. That stops once you have sent
+`memory.nudge_interval` messages (default 10): from then on memory has its own, fuller review at that interval. Setting
+it to `0` keeps every automatic review out of memory; skills are still reviewed.
 
 ### What a skill entry looks like
 
